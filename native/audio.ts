@@ -21,13 +21,11 @@ const SAMPLES: Record<Sfx, string[]> = {
 };
 const clips = new Map<string, AudioClip>();
 
-/** Loads every clip at once and renders the pad and the first bed (onStart). */
+/** Loads every clip at once (onStart). The pad and the first bed render on the first update. */
 export function loadSfx(): void {
   for (const list of Object.values(SAMPLES)) for (const name of list) {
     loadClip(`sfx/${name}.opus`).then((c) => { clips.set(name, c); }, (e: unknown) => { console.warn(`sfx ${name}: ${e instanceof Error ? e.message : String(e)}`); });
   }
-  renderPad().then((c) => { padClip = c; }, warn);
-  ambience(ambWant);
 }
 /** audio.js's event sounds: player events (placeImpact) take that seat's clip. */
 export function play(ev: Sfx, player = 1): void {
@@ -96,7 +94,15 @@ export function intensity(level: number): void {
 }
 
 /** Each frame, once the mixer runs: the loop voices. */
+let __bedsStarted = false;
+function startBeds(): void {
+  if (__bedsStarted) return;
+  __bedsStarted = true;
+  renderPad().then((c) => { padClip = c; }, warn);
+  ambience(ambWant);
+}
 export function update(): void {
+  startBeds();
   if (context.state !== "running") return;
   const bed = beds.get(ambWant);
   if (bed && ambKind !== ambWant) {
