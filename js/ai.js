@@ -95,6 +95,7 @@ export class PracticeAI {
 
     const depthCap = this.diff.id === 'expert' && state.config.boardSize === 3 ? 9 : this.diff.depth;
     const ordered = orderedCells(state, cells);
+    if (state.config.boardSize > 5) return this.chooseWide(state, player, ordered);
     let bestScore = -Infinity;
     let bestCells = [];
     const fb = fast ? new FastBoard(state) : null;
@@ -122,6 +123,43 @@ export class PracticeAI {
       if (this.nodes > NODE_CAP) break;
     }
     return this.rng.pick(bestCells);
+  }
+
+  // Score the entire slate for immediate wins and blocks before limiting the
+  // deeper search. A far-corner threat can matter as much as the central fight.
+  chooseWide(state, player, cells) {
+    const board = new FastBoard(state);
+    const rival = 3 - player;
+    const threats = new Set();
+    for (const cell of cells) {
+      const end = board.place(cell, rival);
+      board.unplace(cell, rival);
+      if (end === rival) threats.add(cell);
+    }
+    const candidates = [];
+    for (const cell of cells) {
+      const end = board.place(cell, player);
+      const score = end === -1 ? board.evaluate(player) : end === 0 ? 0 : -1e8;
+      board.unplace(cell, player);
+      if (end === player) return cell;
+      candidates.push({ cell, score });
+    }
+    const pool = threats.size ? candidates.filter(({ cell }) => threats.has(cell)) : candidates;
+    pool.sort((a, b) => b.score - a.score);
+    if (this.diff.depth === 1) return pool[0].cell;
+    let best = pool[0].cell;
+    let bestScore = -Infinity;
+    const depth = this.diff.id === 'expert' ? 2 : 1;
+    for (const { cell } of pool.slice(0, 8)) {
+      const end = board.place(cell, player);
+      const score = board.search(this, end, rival, player, depth, bestScore, Infinity);
+      board.unplace(cell, player);
+      if (score > bestScore) {
+        best = cell;
+        bestScore = score;
+      }
+    }
+    return best;
   }
 
   // Minimax from the perspective of `root`; `toMove` alternates.
@@ -201,7 +239,7 @@ class FastBoard {
   evaluate(player) {
     if (!this.flat) {
       this.flat = Int32Array.from(this.lines.flat());
-      this.pow = [1, 10, 100, 1000, 10000, 100000].map((v, i) => Math.pow(10, i));
+      this.pow = Array.from({ length: this.winLength + 1 }, (_, i) => Math.pow(10, i));
       const mid = (this.n - 1) / 2;
       this.central = this.board.map((_, i) => this.n - (Math.abs(Math.floor(i / this.n) - mid) + Math.abs((i % this.n) - mid)));
     }

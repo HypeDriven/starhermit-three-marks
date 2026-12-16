@@ -5,7 +5,8 @@ import { RngStream, hashState } from './rng.js';
 
 export const RULES_VERSION = 1;
 export const BOARD_MIN = 3;
-export const BOARD_MAX = 5;
+export const BOARD_MAX = 11;
+export const MAX_WIN_LENGTH = 6;
 
 export const TERMINAL = {
   LINE: 'line-complete',
@@ -42,10 +43,10 @@ export function defaultConfig(overrides = {}) {
 export function validateConfig(config) {
   const errors = [];
   if (!Number.isInteger(config.boardSize) || config.boardSize < BOARD_MIN || config.boardSize > BOARD_MAX) {
-    errors.push('boardSize must be an integer 3..5');
+    errors.push(`boardSize must be an integer ${BOARD_MIN}..${BOARD_MAX}`);
   }
-  if (!Number.isInteger(config.winLength) || config.winLength < 3 || config.winLength > config.boardSize) {
-    errors.push('winLength must be 3..boardSize');
+  if (!Number.isInteger(config.winLength) || config.winLength < 3 || config.winLength > Math.min(config.boardSize, MAX_WIN_LENGTH)) {
+    errors.push(`winLength must be 3..min(boardSize, ${MAX_WIN_LENGTH})`);
   }
   const cells = config.boardSize * config.boardSize;
   for (const c of config.disabledCells) {

@@ -11,6 +11,13 @@ import { PracticeAI as OldAI } from './ai-reference.js';
 const CFGS = [{}, { boardSize: 4, winLength: 4 }, { boardSize: 5, winLength: 4 }, { boardSize: 4, winLength: 3, misere: true },
   { disabledCells: [4], moveLimit: 4 }, { boardSize: 5, winLength: 4, moveLimit: 8, disabledCells: [0, 4, 20, 24] }, { misere: true },
   { startMarks: [{ cell: 0, player: 2 }, { cell: 8, player: 2 }] }];
+test('wide-board AI sees a six-mark threat on the far edge', () => {
+  const startMarks = [115, 116, 117, 118, 119].map((cell) => ({ cell, player: 2 }));
+  const config = { boardSize: 11, winLength: 6, disabledCells: [114], startMarks };
+  const ai = new PracticeAI('expert', 12);
+  assert.equal(ai.chooseCell(createInitialState(config), 1), 120);
+  assert.equal(ai.chooseCell(createInitialState({ ...config, firstPlayer: 2 }), 2), 120);
+});
 test('fast search = the browser build\'s search', () => {
   let moves = 0;
   for (const cfg of CFGS) for (const d of ['casual', 'skilled', 'expert']) for (let seed = 1; seed <= 2; seed++) {

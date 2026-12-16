@@ -19,11 +19,13 @@ const SAMPLES: Record<Sfx, string[]> = {
   uiTick: ["ui-tick"], uiBack: ["ui-back"], focus: ["focus"], placeImpact: ["place-impact-p1", "place-impact-p2"], invalid: ["invalid"],
   turnPass: ["turn-pass"], win: ["win"], lose: ["lose"], draw: ["draw"], clockWarning: ["clock-warning"], achievement: ["achievement"],
 };
+const samples = Object.values(SAMPLES).flat();
+export const sfxPaths = samples.map((name) => `sfx/${name}.opus`);
 const clips = new Map<string, AudioClip>();
 
 /** Loads every clip at once (onStart). The pad and the first bed render on the first update. */
 export function loadSfx(): void {
-  for (const list of Object.values(SAMPLES)) for (const name of list) {
+  for (const name of samples) {
     loadClip(`sfx/${name}.opus`).then((c) => { clips.set(name, c); }, (e: unknown) => { console.warn(`sfx ${name}: ${e instanceof Error ? e.message : String(e)}`); });
   }
 }

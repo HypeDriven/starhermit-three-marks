@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GameSession, PHASE } from '../js/session.js';
-import { Store } from '../js/storage.js';
+import { Store, roundRecordKey } from '../js/storage.js';
 import { createGame, applyCommand as serverApply, getResult, serialize as serverSerialize, deserialize as serverDeserialize } from '../server.js';
 import { replayEnvelope } from '../js/rules.js';
 import { LESSONS } from '../js/content.js';
@@ -43,6 +43,44 @@ function playHumanRound(session, cells) {
     session.placeCell(cell);
   }
 }
+
+test('pass and play alternates both marks and records an O win separately from practice', () => {
+  const { session, store } = makeSession();
+  session.startMatch({ mode: 'local', config: {}, seed: 12 });
+  fastForward(session);
+  for (const cell of [0, 3, 8, 4, 2, 5]) assert.ok(session.placeCell(cell).ok);
+  assert.equal(session.state.winner, 2);
+  const key = roundRecordKey('local', session.match.config);
+  const { lastPlayedAt, ...record } = store.loadProgression().stats.roundRecords[key];
+  assert.ok(lastPlayedAt > 0);
+  assert.deepEqual(record, { wins: 0, losses: 1, draws: 0, streak: -1 });
+  assert.equal(Object.keys(store.loadProgression().stats.roundRecords).length, 1);
+  session.clearTimers();
+  session.afterRound(session.match.rounds[0]);
+  assert.equal(store.loadProgression().stats.roundsPlayed, 0);
+});
+
+test('a draw resets the streak while a different line length keeps its own record', () => {
+  const { session, store } = makeSession();
+  function play(config, cells) {
+    session.startMatch({ mode: 'practice', config, seed: 123 });
+    fastForward(session);
+    for (const cell of cells) {
+      assert.ok(session.placeCell(cell, session.state.currentPlayer).ok);
+    }
+    session.clearTimers();
+    return roundRecordKey('practice', session.match.config);
+  }
+  const key = play({}, [0, 3, 1, 4, 2]);
+  play({}, [0, 3, 1, 4, 2]);
+  assert.equal(store.loadProgression().stats.roundRecords[key].streak, 2);
+  play({}, [0, 1, 2, 4, 3, 5, 7, 6, 8]);
+  const wide = play({ boardSize: 6, winLength: 4 }, [0, 6, 1, 7, 2, 8, 3]);
+  const { lastPlayedAt, ...record } = store.loadProgression().stats.roundRecords[key];
+  assert.ok(lastPlayedAt > 0);
+  assert.deepEqual(record, { wins: 2, losses: 0, draws: 1, streak: 0 });
+  assert.equal(store.loadProgression().stats.roundRecords[wide].wins, 1);
+});
 
 test('match lifecycle: countdown -> active -> resolving -> results', async () => {
   const { session } = makeSession();

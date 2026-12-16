@@ -42,6 +42,7 @@ export function defaultProgression() {
     stats: {
       roundsPlayed: 0, roundsWon: 0, roundsDrawn: 0,
       byMode: {}, // mode -> {played, won}
+      roundRecords: {},
       totalScore: 0,
     },
     updatedAt: 0,
@@ -169,8 +170,13 @@ export function migrateProgression(doc) {
     ...base,
     ...doc,
     version: SAVE_VERSION,
-    stats: { ...base.stats, ...(doc.stats || {}), byMode: { ...(doc.stats && doc.stats.byMode) || {} } },
+    stats: { ...base.stats, ...(doc.stats || {}), byMode: { ...doc.stats?.byMode }, roundRecords: { ...doc.stats?.roundRecords } },
   };
+}
+
+export function roundRecordKey(mode, config, difficulty = '', side = 1) {
+  const { boardSize, winLength, moveLimit, timeLimitMs, firstPlayer, misere, disabledCells, startMarks } = config;
+  return JSON.stringify([mode, boardSize, winLength, difficulty, side, moveLimit, timeLimitMs, firstPlayer, misere, disabledCells, startMarks]);
 }
 
 // Cloud-save conflict resolution: a strict descendant (higher generation)
@@ -255,9 +261,23 @@ export function mergeProgression(remote, local) {
     byMode[mode] = { ...p, ...r, played: Math.max(p.played || 0, r.played || 0), won: Math.max(p.won || 0, r.won || 0) };
   }
   const stat = (k) => Math.max(a.stats[k] || 0, b.stats[k] || 0);
+  const roundRecords = { ...a.stats.roundRecords };
+  for (const [key, record] of Object.entries(b.stats.roundRecords)) {
+    const prior = roundRecords[key];
+    if (!prior) {
+      roundRecords[key] = record;
+      continue;
+    }
+    roundRecords[key] = {
+      ...(record.lastPlayedAt >= prior.lastPlayedAt ? record : prior),
+      wins: Math.max(record.wins, prior.wins),
+      losses: Math.max(record.losses, prior.losses),
+      draws: Math.max(record.draws, prior.draws),
+    };
+  }
   const out = {
     ...a, ...b, journey, lessons, challenges, dailies, achievements,
-    stats: { ...a.stats, ...b.stats, roundsPlayed: stat('roundsPlayed'), roundsWon: stat('roundsWon'), roundsDrawn: stat('roundsDrawn'), totalScore: stat('totalScore'), byMode },
+    stats: { ...a.stats, ...b.stats, roundsPlayed: stat('roundsPlayed'), roundsWon: stat('roundsWon'), roundsDrawn: stat('roundsDrawn'), totalScore: stat('totalScore'), byMode, roundRecords },
     generation: Math.max(a.generation || 0, b.generation || 0),
     updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0),
   };

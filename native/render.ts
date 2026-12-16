@@ -397,6 +397,11 @@ export function buildBoard(cfg: Config, seed: number, th: Theme, pal: string, in
   selectedCell = null;
   build();
   if (intro) introSwoop();
+  else {
+    camPose = { ...(FRAMING.cameras[angle] ?? FRAMING.cameras.standard!) };
+    camAnim = null;
+    applyCamera();
+  }
 }
 function build(): void {
   if (!look || !theme || !config) return;
@@ -744,12 +749,14 @@ export function setTheme(th: Theme, pal: string): void {
 
 // ---------------------------------------------------------------- camera
 function fitDistance(poseDist: number): number {
-  const extent = FRAMING.boardWorld / 2 + FRAMING.frameMargin + 0.35;
+  const wideSlate = (config?.boardSize ?? 3) > 5;
+  const extent = FRAMING.boardWorld / 2 + FRAMING.frameMargin + (wideSlate ? 0.14 : 0.35);
+  const padding = wideSlate ? 1.06 : 1.12;
   const halfFov = MathUtils.degToRad(FRAMING.fov / 2);
   const aspect = camera.aspect || 1;
-  const needV = (extent * Math.max(0.55, Math.cos(camPose.phi)) + 0.35) * 1.12;
+  const needV = (extent * Math.max(0.55, Math.cos(camPose.phi)) + 0.35) * padding;
   const distV = needV / Math.tan(halfFov);
-  const distH = (extent * 1.12) / (Math.tan(halfFov) * aspect);
+  const distH = (extent * padding) / (Math.tan(halfFov) * aspect);
   const fit = Math.max(distV, distH);
   return Math.max(fit, fit * (poseDist / 6.4));
 }
@@ -813,7 +820,7 @@ export function cellRect(index: number): { x: number; y: number; width: number; 
   const { x, z } = cellCenter(index);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const [dx, dz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-    corner.set(x + dx * half, 0.03, z + dz * half).project(camera);
+    corner.set(x + dx * half, -pickPlane.constant, z + dz * half).project(camera);
     const sx = ((corner.x + 1) / 2) * win.w, sy = ((1 - corner.y) / 2) * win.h;
     x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy);
   }

@@ -12,7 +12,7 @@ until 300 Choose a Mode
 frames 10
 save tm-modes
 click Hosted Play. Head-to-head
-until 300 not available in this build
+until 300 Sign in with StarHermit
 frames 10
 save tm-hosted
 key Escape 1

@@ -1,7 +1,4 @@
-// score-script.js — StarHermit platform script that posts a single-player game's
-// results to its own leaderboards. Canonical copy: tools/score-script.js; each game
-// ships a copy as score-script.js (declared in starhermit.txt as server=score-script.js)
-// with only the BOARDS block changed.
+// StarHermit authority for classic online matches and solo leaderboard posts.
 //
 // Flow (StarHermit.submitScores in starhermit-sdk.js): the client opens a practice
 // session (POST /games/{slug}/sessions/ai), sends {type:'result', scores:{key:n}} on
@@ -25,15 +22,83 @@ function valid(board, v) {
   return true;
 }
 
+var LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+var TURN_MS = 60000;
+
+function broadcastMatch(state, to) {
+  var output = { ok: true, sessionState: state, broadcast: [{ to: to || 'all', data: { type: 'alignment', match: state } }] };
+  if (state.status === 'terminal') {
+    output.result = { kind: state.winner ? (state.winner === 1 ? 'x' : 'o') : 'draw', reason: state.reason };
+  }
+  return output;
+}
+
+function endMatch(state, winner, reason) {
+  state.status = 'terminal';
+  state.winner = winner;
+  state.reason = reason;
+  state.summary = { status: 'finished' };
+  return broadcastMatch(state);
+}
+
+function expiredMatch(state, now) {
+  if (state && state.kind === 'match' && state.status === 'active' && now >= state.deadline) {
+    return endMatch(state, state.turn === 1 ? 2 : 1, 'timeout');
+  }
+  return null;
+}
+
+function startMatch(ctx, humans) {
+  var first = ctx.random < 0.5 ? 0 : 1;
+  var ids = [humans[first].id, humans[1 - first].id];
+  var deadline = ctx.now + TURN_MS;
+  return broadcastMatch({
+    kind: 'match', board: [0, 0, 0, 0, 0, 0, 0, 0, 0], ids: ids, turn: 1, version: 0,
+    status: 'active', winner: 0, reason: null, line: null, deadline: deadline,
+    summary: { status: 'active', turnPlayerId: ids[0], deadline: deadline },
+  });
+}
+
+function matchCommand(ctx, state, data) {
+  var from = ctx.message.from;
+  var seat = state.ids.indexOf(from) + 1;
+  if (!seat) return { ok: false, error: 'Not a player' };
+  if (state.status !== 'active') return { ok: false, error: 'Round finished' };
+  var timeout = expiredMatch(state, ctx.now);
+  if (timeout) return timeout;
+  if (data.type === 'sync') return broadcastMatch(state, [from]);
+  if (data.type === 'resign') return endMatch(state, 3 - seat, 'resign');
+  if (data.type !== 'place' || data.version !== state.version || seat !== state.turn ||
+      !Number.isInteger(data.cell) || data.cell < 0 || data.cell >= 9 || state.board[data.cell] !== 0) {
+    return { ok: false, error: 'Illegal move' };
+  }
+  state.board[data.cell] = seat;
+  state.version++;
+  state.line = LINES.find(function (line) {
+    return line.every(function (cell) { return state.board[cell] === seat; });
+  }) || null;
+  if (state.line) return endMatch(state, seat, 'line-complete');
+  if (state.version === 9) return endMatch(state, 0, 'board-full');
+  state.turn = 3 - seat;
+  state.deadline = ctx.now + TURN_MS;
+  state.summary = { status: 'active', turnPlayerId: state.ids[state.turn - 1], deadline: state.deadline };
+  return broadcastMatch(state);
+}
+
 globalThis.game = {
-  tickRateHz: 0,
+  tickRateHz: 0.5,
+  queues: [{ key: 'classic', teams: 2, teamSize: 1 }],
 
   createSession: function (ctx) {
-    return { ok: true, sessionState: { startedAt: ctx.now, summary: { status: 'active' } } };
+    var humans = ctx.players.filter(function (p) { return !p.ai; });
+    if (humans.length === 2) return startMatch(ctx, humans);
+    if (humans.length !== 1 || ctx.matchmaking) return { ok: false, error: 'Two players required' };
+    return { ok: true, sessionState: { kind: 'solo', startedAt: ctx.now, summary: { status: 'active' } } };
   },
 
   onPlayerMessage: function (ctx) {
     var data = ctx.message.data || {};
+    if (ctx.sessionState && ctx.sessionState.kind === 'match') return matchCommand(ctx, ctx.sessionState, data);
     if (data.type !== 'result' || !data.scores || typeof data.scores !== 'object') {
       return { ok: false, error: 'Unknown command' };
     }
@@ -57,5 +122,5 @@ globalThis.game = {
     };
   },
 
-  onTick: function () { return { ok: true }; }
+  onTick: function (ctx) { return expiredMatch(ctx.sessionState, ctx.now) || { ok: true }; }
 };

@@ -26,6 +26,26 @@ test('initial state is well-formed and serializable', () => {
   assert.equal(stateHash(round), stateHash(s));
 });
 
+test('wide practice boards use the selected line length', () => {
+  for (const boardSize of [6, 9, 11]) {
+    for (const winLength of [3, 4, 5, 6]) {
+      let state = createInitialState({ boardSize, winLength });
+      const bottom = (boardSize - 1) * boardSize;
+      assert.equal(state.board.length, boardSize ** 2);
+      for (let i = 0; i < winLength; i++) {
+        state = place(state, 1, bottom + i);
+        if (i + 1 < winLength) {
+          assert.equal(state.status, 'active');
+          state = place(state, 2, i);
+        }
+      }
+      assert.equal(state.winner, 1);
+      assert.equal(state.winLine.length, winLength);
+      assert.equal(deserialize(serialize(state)).winner, 1);
+    }
+  }
+});
+
 test('win detection across rows, columns, diagonals', () => {
   // row
   let s = createInitialState({}, 1);

@@ -28,15 +28,17 @@ import { openLocalizedOptions as __l10nOptions } from "./l10n/menu.ts";
 // lesson complete, reset confirmation) as dialogs, and the toasts. The old
 // media queries are layouts picked by the window's logical size.
 import { frame } from "starhermit:engine";
+import { player } from "starhermit:platform";
 import * as ui from "starhermit:ui";
-import { C, PHASE, St, type Challenge, type Lesson, type MatchResult, type Stage } from "./game.ts";
+import { C, PHASE, R, St, type Challenge, type Lesson, type MatchResult, type RoundRecord, type Stage } from "./game.ts";
 import { L, S, T, locale } from "./i18n.ts";
+import * as online from "./online.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
   CAMERA_KEYS, PRACTICE, app, canHint, click, closeSheet, contentLabel, cycleCamera, doHint, doUndo, fmtTime, fresh, goBack, humanTurn, inPlay,
-  invite, keysFor, later, lbLine, leaveMatch, legalNow, lessonStepText, openChallengeSheet, openMode, openSheet, openStageSheet, pauseGame,
-  pauseTo, resetProgress, resume, resumeSnapshot, retry, rulesSummary, show, signIn, startDaily, startLesson, startPractice, theSession,
+  invite, keysFor, later, lbLine, leaveMatch, legalNow, lessonStepText, openChallengeSheet, openMode, openOnlineMatch, openSheet, openStageSheet, pauseGame,
+  mark, pauseTo, practiceConfig, resetProgress, resignOnline, resume, resumeSnapshot, retry, rulesSummary, show, signIn, startDaily, startLesson, startPractice, theSession,
 } from "./main.ts";
 
 // ------------------------------------------------------------------ layout helpers
@@ -126,10 +128,16 @@ function hud(L0: Layout): void {
   const s = theSession();
   const st = s.state, m = s.match;
   if (!st || !m) return;
-  const human = st.currentPlayer === m.humanPlayer;
+  const local = m.mode === "local";
+  const live = m.mode === "online";
+  const human = humanTurn();
   const lesson = s.lesson ? s.lessonStepInfo() : null;
   const objective = m.mode === "learn" && lesson ? lessonStepText(lesson) : m.config.misere ? T("objMisere") : T("objLine", { n: m.config.winLength });
-  const banner = s.phase === PHASE.TUTORIAL ? T(human ? "yourMove" : "watch") : T(st.status === "terminal" ? "roundOver" : human ? "yourMove" : "rivalThinking");
+  const banner = local
+    ? st.status === "terminal" ? (st.winner ? T("markWins", { mark: mark(st.winner) }) : T("roundDrawn")) : T("markTurn", { mark: mark(st.currentPlayer) })
+    : s.phase === PHASE.TUTORIAL ? T(human ? "yourMove" : "watch")
+      : live && st.status === "active" && online.link.connected && !human ? T("markTurn", { mark: mark(st.currentPlayer) })
+        : T(st.status === "terminal" ? "roundOver" : live && !online.link.connected ? "syncOffline" : human ? "yourMove" : "rivalThinking");
   const yours = human && st.status === "active";
   const clock = clockText();
   const name = platform.displayName() ? L.playerName(platform.displayName()) : "";
@@ -180,11 +188,11 @@ function hud(L0: Layout): void {
   });
   // rails
   const lefty = platform.options.leftHanded;
-  const actions: Btn[] = [
+  const actions: Btn[] = local || live ? [] : [
     { id: "btn-undo", text: T("undo"), style: "action-btn", act: () => { ui.setFocus(null); doUndo(); }, disabled: !s.canUndo() },
     { id: "btn-hint", text: T("hint"), style: "action-btn", act: () => { ui.setFocus(null); doHint(); }, disabled: !canHint() },
-    { id: "btn-camera", text: T("camera"), style: "action-btn", act: () => { ui.setFocus(null); cycleCamera(); } },
   ];
+  actions.push({ id: "btn-camera", text: T("camera"), style: "action-btn", act: () => { ui.setFocus(null); cycleCamera(); } });
   if (L0.wide) {
     const rw = 220;
     const leftX = 16, rightX = L0.lw - rw - 16;
@@ -193,8 +201,9 @@ function hud(L0: Layout): void {
         ui.style(__l10nStyle("rail-title")).label(T(m.mode === "learn" ? "lesson" : "match").toUpperCase());
         para(contentLabel(m), iw + 8, "rail-strong");
         para(m.mode === "learn" && lesson ? T("stepOf", { n: lesson.stepIndex + 1, total: lesson.totalSteps })
-          : m.seriesLength > 1 ? T("roundOfSeries", { n: m.roundIndex, total: m.seriesLength, you: m.seriesScore[m.humanPlayer] ?? 0, rival: m.seriesScore[m.humanPlayer === 1 ? 2 : 1] ?? 0 })
+          : m.seriesLength > 1 && !local ? T("roundOfSeries", { n: m.roundIndex, total: m.seriesLength, you: m.seriesScore[m.humanPlayer] ?? 0, rival: m.seriesScore[m.humanPlayer === 1 ? 2 : 1] ?? 0 })
             : T("roundN", { n: m.roundIndex }), iw + 8, "rail-text");
+        if (local && m.seriesLength > 1) para(localScore(m.seriesScore), iw + 8, "rail-text");
         para(rulesSummary(st.config), iw + 8, "rail-small");
         para(T("seedN", { n: st.seed }), iw + 8, "rail-small");
       }, 9.6);
@@ -208,9 +217,9 @@ function hud(L0: Layout): void {
   } else {
     // the bottom bar (portrait phones: across the width)
     const side2 = L0.short ? 8 : 12;
-    const full = L0.portrait;
+    const full = L0.portrait && !local && !live;
     const bw = full ? (L0.lw - 2 * side2 - 16 - 16) / 3 : Math.max(72, ...actions.map((b) => btnWidth(b)));
-    const barW = 3 * bw + 2 * 8 + 16 + 2;
+    const barW = actions.length * bw + (actions.length - 1) * 8 + 16 + 2;
     const x = full ? side2 : lefty ? side2 : L0.lw - barW - side2;
     ui.place("rail-actions", { anchor: "bottom-start", x, y: (L0.short ? 8 : 12) }, () => {
       ui.row("rail-actions-row", () => { for (const b of actions) button({ ...b, width: bw }); }, { style: "rail-bar", spacing: 8, width: full ? L0.lw - 2 * side2 : barW, justify: full ? "space-around" : "start" });
@@ -220,6 +229,7 @@ function hud(L0: Layout): void {
 function clockText(): string {
   const s = theSession();
   const st = s.state, m = s.match;
+  if (m?.mode === "online" && online.link.view?.status === "active") return fmtTime(online.link.view.deadline - platform.nowMs());
   const limit = st?.config?.timeLimitMs;
   if (!st || !m || !limit) return "";
   const human = m.humanPlayer;
@@ -273,7 +283,7 @@ function screen(L0: Layout): void {
         }
         else if (s === "settings") settingsScreen(W);
         else if (s === "profile") profileScreen(W);
-        else if (s === "hosted") ui.retain!("hosted-screen", `${W}|${locale()}`, () => hostedScreen(W));
+        else if (s === "hosted") hostedScreen(Math.min(680, W));
       }
     }, { width: L0.lw, padding: pad, spacing: 19.2, align: "center", ...(app.screen === "title" ? { height: Math.max(L0.lh, 0), justify: "center" as const } : {}) });
   }, fresh() ? {} : (frame().frame - app.openedFrame < 6 ? { scrollTo: { top: 0 } } : {}));
@@ -285,7 +295,7 @@ const HEADERS: Partial<Record<string, [string, string]>> = {
   settings: ["settings", "settingsSub"], profile: ["profileTitle", "profileTitleSub"], hosted: ["hostedTitle", "hostedSub"],
 };
 function header(s: string, W: number): void {
-  const [title, sub] = HEADERS[s] ?? ["", ""];
+  const [title, sub] = s === "practice" && app.localPlay ? ["modeLocal", "modeLocalDesc"] : HEADERS[s] ?? ["", ""];
   const gap = 16;
   const textW = W - 2 * 44 - 2 * gap;
   ui.row("screen-header", () => {
@@ -311,6 +321,11 @@ function titleScreen(L0: Layout, W: number): void {
     const name = platform.displayName();
     if (name) para(T("playingAs", { name: L.playerName(name) }), W, "dim", "title-name");
     button({ id: "btn-play", text: T("play"), style: "play-btn", act: () => startPractice() });
+    flow("title-play-modes", [
+      { id: "btn-practice-setup", text: T("practiceSetup"), act: () => openMode("practice") },
+      { id: "btn-pass-play", text: T("modeLocal"), act: () => openMode("local") },
+      { id: "btn-hosted-play", text: T("modeHosted"), act: () => openMode("hosted") },
+    ], W, 8, "center");
     if (theSession().hasLocalSnapshot()) button({ id: "btn-resume-snapshot", text: T("resumeInterrupted"), act: resumeSnapshot });
     const acct: Btn[] = [];
     if (!platform.signedIn()) acct.push({ id: "btn-signin", text: S("signIn"), act: signIn });
@@ -361,7 +376,8 @@ const MODE_META: [string, string, string, string, string, boolean][] = [
   ["daily", "modeDaily", "modeDailyDesc", "durDaily", "playersSoloAi", true],
   ["practice", "modePractice", "modePracticeDesc", "durPractice", "playersSoloAi", false],
   ["challenge", "modeChallenge", "modeChallengeDesc", "durChallenge", "playersSoloAi", false],
-  ["hosted", "modeHosted", "modeHostedDesc", "durHosted", "playersTwo", false],
+  ["local", "modeLocal", "modeLocalDesc", "durPractice", "playersTwo", false],
+  ["hosted", "modeHosted", "hostedSub", "durPractice", "playersTwo", false],
 ];
 function modesScreen(W: number): void {
   gridOf("mode-grid", MODE_META, W, 260, 16, ([mode, name, desc, dur, players, ranked], w) => {
@@ -426,21 +442,42 @@ function lessonsScreen(W: number): void {
   })));
 }
 function practiceScreen(W: number): void {
-  const p = app.practice;
+  const local = app.localPlay;
+  const p = local ? app.localSetup : app.practice;
   box("setup-form", "panel", W, (iw) => {
     const sel = (key: keyof typeof p, label: string, opts: string[]): void => {
       ui.style(__l10nStyle("dim")).label(T(label));
-            const next = ui.style(__l10nStyle({ width: iw })).id(`pr-${key}`).select(T(label), p[key], opts.map((o) => T(o)));
+      const next = ui.style(__l10nStyle({ width: iw })).id(`pr-${key}`).select(T(label), p[key], opts);
       if (next !== p[key]) p[key] = next;
     };
-    sel("difficulty", "difficulty", ["diffCasualOpt", "diffSkilledOpt", "diffExpertOpt"]);
-    sel("board", "board", ["board3", "board4", "board5"]);
-    sel("series", "series", ["seriesSingle", "seriesBo3", "seriesBo5"]);
-    sel("side", "side", ["sideX", "sideO"]);
-    para(`${T("factPlayers")} · ${T("factRanked")} · ${T("factAssists")}`, iw, "small");
-    button({ id: "btn-start-practice", text: T("startPractice"), style: "primary-btn", act: startPractice, width: iw });
+    if (!local) sel("difficulty", "difficulty", ["diffCasualOpt", "diffSkilledOpt", "diffExpertOpt"].map((key) => T(key)));
+    const previousBoard = p.board;
+    sel("board", "board", PRACTICE.board.map((size) => `${size}×${size}`));
+    const size = PRACTICE.board[p.board]!;
+    if (previousBoard !== p.board) p.line = size === 3 ? 0 : size <= 5 ? 1 : 2;
+    sel("line", "lineLength", Array.from({ length: Math.min(size, R.MAX_WIN_LENGTH) - 2 }, (_, i) => String(i + 3)));
+    sel("series", "series", ["seriesSingle", "seriesBo3", "seriesBo5"].map((key) => T(key)));
+    if (!local) {
+      sel("side", "side", ["sideX", "sideO"].map((key) => T(key)));
+    }
+    const key = St.roundRecordKey(local ? "local" : "practice", practiceConfig(p),
+      local ? "" : PRACTICE.difficulty[p.difficulty]!, local ? 1 : PRACTICE.side[p.side]!);
+    const record = platform.progress().stats.roundRecords[key];
+    if (record) showRoundRecord(record, iw, local);
+    button({ id: "btn-start-practice", text: T(local ? "start" : "startPractice"), style: "primary-btn", act: startPractice, width: iw });
   }, 12);
-  void PRACTICE;
+}
+function showRoundRecord(record: RoundRecord, width: number, local = false): void {
+  if (local) {
+    para(`X ${record.wins} · O ${record.losses} · ${T("statDraws")} ${record.draws}`, width, "small");
+    if (record.streak) para(`${mark(record.streak > 0 ? 1 : 2)} · ${T("winStreak", { n: Math.abs(record.streak) })}`, width, "small");
+    return;
+  }
+  para(T("practiceRecord", { ...record }), width, "small");
+  if (record.streak) para(T(record.streak > 0 ? "winStreak" : "lossStreak", { n: Math.abs(record.streak) }), width, "small");
+}
+function localScore(score: Record<number, number>): string {
+  return `X ${score[1] ?? 0} – ${score[2] ?? 0} O`;
 }
 function achievementsScreen(W: number): void {
   const prog = platform.progress();
@@ -569,10 +606,41 @@ function profileScreen(W: number): void {
   });
 }
 function hostedScreen(W: number): void {
-  box("hosted-card", "panel", Math.min(W, 680), (iw) => {
-    para(T("hostedUnavailable"), iw, "text");
-    para(T("hostedNote"), iw, "small");
-  }, 9.6);
+  const account = player();
+  const { lobby, link } = online;
+  box("hosted-card", "panel", W, (iw) => {
+    if (!account) {
+      para(S("signInHint"), iw, "text");
+      button({ id: "btn-online-sign-in", text: S("signIn"), act: signIn, width: iw });
+      return;
+    }
+    if (link.sessionId) { para(T("onlineConnecting"), iw, "text"); return; }
+    if (lobby.notice) para(T(lobby.notice), iw, "small");
+    if (lobby.searching) para(T("onlineSearching"), iw, "text");
+    button({ id: "btn-online-queue", text: T(lobby.searching ? "cancel" : "onlineQueue"), act: lobby.searching ? online.cancel : online.queue,
+      style: "primary-btn", width: iw, disabled: lobby.busy });
+    for (const match of lobby.games) {
+      const rival = match.players.find(({ userId }) => userId !== account.userId);
+      if (!rival) continue;
+      para(L.playerName(rival.username), iw, "strong");
+      button({ id: `btn-online-session-${match.sessionId}`, text: T("onlineJoin"), act: () => openOnlineMatch(match.sessionId), width: iw, disabled: lobby.busy });
+    }
+    for (const invitation of lobby.incoming) {
+      const name = lobby.contacts.find(({ userId }) => userId === invitation.from)?.username ?? invitation.from;
+      para(T("onlineInvitation", { name: L.playerName(name) }), iw, "strong");
+      flow(`online-invitation-${invitation.inviteId}`, [
+        { id: `btn-accept-${invitation.inviteId}`, text: T("onlineAccept"), act: () => online.acceptInvite(invitation.inviteId), disabled: lobby.busy },
+        { id: `btn-decline-${invitation.inviteId}`, text: T("onlineDecline"), act: () => online.declineInvite(invitation.inviteId), disabled: lobby.busy },
+      ], iw, 8);
+    }
+    if (lobby.contacts.length) para(T("friends"), iw, "h3");
+    for (const friend of lobby.contacts) {
+      const pending = lobby.outgoing.some((item) => item.to === friend.userId);
+      para(L.playerName(friend.username), iw, "text");
+      button({ id: `btn-invite-${friend.userId}`, text: pending ? T("onlineInviteSent") : S("invite"),
+        act: () => online.sendInvite(friend.userId), width: iw, disabled: pending || lobby.busy });
+    }
+  }, 12);
 }
 
 // ------------------------------------------------------------------ sheets (ui.js modals)
@@ -611,19 +679,32 @@ function setupSheet(spec: { title: string; rows: [string, string][]; onStart: ()
   ], iw, 11.2);
 }
 function pauseSheet(note: string | null, iw: number): void {
-  sheetHeading(T("paused"), "sheet-h", iw);
+  const live = theSession().match?.mode === "online";
+  sheetHeading(T(live ? "actions" : "paused"), "sheet-h", iw);
   if (note) para(T(note), iw, "text");
   ui.column("pause-actions", () => {
     button({ id: "sheet-first", text: T("resume"), style: "primary-btn", act: resume, width: iw });
     button({ id: "btn-pause-settings", text: T("settings"), act: () => pauseTo("settings"), width: iw });
     button({ id: "btn-pause-help", text: T("howToPlayShort"), act: () => pauseTo("help"), width: iw });
-    button({ id: "btn-leave", text: T("leaveMatch"), style: "danger-btn", act: () => leaveMatch(), width: iw });
+    button({ id: "btn-leave", text: T(live ? "onlineResign" : "leaveMatch"), style: "danger-btn", act: live ? resignOnline : () => leaveMatch(), width: iw });
+    if (live && !online.link.connected) button({ id: "btn-online-leave-offline", text: T("leaveMatch"), act: () => leaveMatch(), width: iw });
   }, { width: iw, spacing: 11.2 });
 }
 function resultsSheet(result: MatchResult, iw: number): void {
   const won = result.outcome === "win";
-  const headline = T(won ? "victory" : result.outcome === "draw" ? "honestDraw" : "defeat");
-  sheetHeading(headline, won ? "sheet-h-won" : result.outcome === "draw" ? "sheet-h-drew" : "sheet-h-lost", iw);
+  const local = result.mode === "local";
+  const headline = result.outcome === "draw" ? T("honestDraw") : local ? T("markWins", { mark: mark(won ? 1 : 2) }) : T(won ? "victory" : "defeat");
+  sheetHeading(headline, result.outcome === "draw" ? "sheet-h-drew" : (won || local) ? "sheet-h-won" : "sheet-h-lost", iw);
+  const record = result.rounds.at(-1)?.record;
+  if (local) {
+    para(localScore(result.seriesScore), iw, "strong");
+    if (record) showRoundRecord(record, iw, true);
+    flow("results-actions", [
+      { id: "sheet-first", text: T("rematch"), style: "primary-btn", act: () => retry(result) },
+      { id: "btn-modes", text: T("backToModes"), act: () => leaveMatch() },
+    ], iw, 11.2);
+    return;
+  }
   const name = contentLabel(result);
   para(T(result.rounds.length > 1 ? "resultsSubMany" : "resultsSubOne", { name, n: result.rounds.length }) + (result.ranked ? T("rankedTag") : result.assistsUsed ? T("unrankedAssists") : ""), iw, "small");
   if (result.stars) ui.style(__l10nStyle("stars-big")).label("★".repeat(result.stars) + "☆".repeat(3 - result.stars));
@@ -637,12 +718,13 @@ function resultsSheet(result: MatchResult, iw: number): void {
   }, { width: iw, spacing: 0 });
   const human = theSession().match?.humanPlayer ?? 1;
   if (result.rounds.length > 1) para(T("seriesScore", { you: result.seriesScore[human] ?? 0, rival: result.seriesScore[human === 1 ? 2 : 1] ?? 0 }), iw, "small");
+  if (record) showRoundRecord(record, iw);
   const badges = (result.achievementsUnlocked || []).map((key) => St.ACHIEVEMENTS.find((a) => a.key === key)).filter(Boolean);
   if (badges.length) flowBadges(badges.map((a) => `🏅 ${L.achievementText(a!, 0)}`), iw);
-  para(recommendation(result), iw, "small");
+  if (result.mode !== "online") para(recommendation(result), iw, "small");
   const lb = lbLine();
   if (lb) para(lb, iw, "small", "results-lb");
-  const actions: Btn[] = [{ id: "sheet-first", text: T(result.mode === "daily" ? "playAgainUnranked" : "retry"), style: "primary-btn", act: () => retry(result) }];
+  const actions: Btn[] = [{ id: "sheet-first", text: T(result.mode === "daily" ? "playAgainUnranked" : result.mode === "online" ? "modeHosted" : "retry"), style: "primary-btn", act: () => retry(result) }];
   if (result.mode === "journey" && won) {
     const idx = C.JOURNEY_STAGES.findIndex((s) => s.id === result.contentId);
     const next: Stage | undefined = C.JOURNEY_STAGES[idx + 1];

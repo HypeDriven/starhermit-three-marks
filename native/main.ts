@@ -20,10 +20,10 @@ import { withLanguageRender as __l10nRender } from "./l10n/menu.ts";
 // (countdown, the AI's thinking pause, clocks, round ends) run on a clock
 // advanced 1000/60 ms per fixed step, so matches replay exactly; the
 // session's "platform time" is the platform clock at start plus that clock.
-import { afterRender, clipboard, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate } from "starhermit:engine";
+import { afterRender, clipboard, files, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate, setReady } from "starhermit:engine";
 import { bindings, onAction, onPointerButton, onPointerMove, onTouch, vibrate } from "starhermit:input";
 import * as ui from "starhermit:ui";
-import { onSessionEnded, requestSignIn } from "starhermit:platform";
+import { launchContext, onPlayerChange, onSessionEnded, requestSignIn, sessions } from "starhermit:platform";
 import {
   A, C, GameSession, PHASE, R, type AI, type Challenge, type Lesson, type LessonInfo, type MatchOptions, type MatchResult, type Session,
   type Stage, type State, type Theme, type Timers,
@@ -31,6 +31,7 @@ import {
 import * as aiWorker from "./ai.ts";
 import * as audio from "./audio.ts";
 import { L, S, T } from "./i18n.ts";
+import * as online from "./online.ts";
 import * as platform from "./platform.ts";
 import { lookFor } from "./quality.ts";
 import * as render from "./render.ts";
@@ -61,8 +62,10 @@ export const app = {
   lastMatch: null as MatchOptions | null,
   lastClock: null as { player: number; remainingMs: number } | null,
   lb: null as Lb,
-  /** Practice setup (the four selects' indexes). */
-  practice: { difficulty: 1, board: 0, series: 0, side: 0 },
+  localPlay: false,
+  setupFrom: "modes" as "modes" | "title",
+  practice: { difficulty: 1, board: 0, line: 0, series: 0, side: 0 },
+  localSetup: { difficulty: 1, board: 0, line: 0, series: 0, side: 0 },
 };
 let clockMs = 0;
 let epoch = 0;
@@ -169,18 +172,30 @@ export function goBack(): void {
     return;
   }
   const flow: Partial<Record<Screen, Screen>> = {
-    modes: "title", journey: "modes", challenges: "modes", lessons: "modes", practice: "modes", hosted: "modes", achievements: "profile",
+    modes: "title", journey: "modes", challenges: "modes", lessons: "modes", practice: app.setupFrom, hosted: app.setupFrom, achievements: "profile",
     settings: app.settingsFrom || "title", help: app.settingsFrom || "title", profile: "title",
   };
+  if (app.screen === "hosted") {
+    online.closeLobby(online.lobby.searching);
+    online.closeLink();
+  }
   audio.play("uiBack");
   show(flow[app.screen] ?? "title");
 }
 export function openMode(mode: string): void {
-  if (mode === "hosted") show("hosted");
+  if (mode === "hosted") {
+    if (app.screen === "title" || app.screen === "modes") app.setupFrom = app.screen;
+    show("hosted");
+    online.enterLobby((id) => { if (app.screen === "hosted") openOnlineMatch(id); });
+  }
   else if (mode === "learn") show("lessons");
   else if (mode === "journey") show("journey");
   else if (mode === "challenge") show("challenges");
-  else if (mode === "practice") show("practice");
+  else if (mode === "practice" || mode === "local") {
+    app.setupFrom = app.screen === "title" ? "title" : "modes";
+    app.localPlay = mode === "local";
+    show("practice");
+  }
   else if (mode === "daily") startDaily();
 }
 
@@ -252,6 +267,8 @@ export function contentLabel(m: { mode: string; contentId: string | null; conten
   if (m.mode === "daily") { const r = /^Daily — (.+)$/.exec(m.contentName || ""); if (r) return T("dailyTitle", { name: L.rulesetName(r[1]!) }); }
   if (m.mode === "learn") { const l = C.LESSONS.find((x) => x.id === m.contentId); if (l) return L.lessonText(l, "name", l.name); }
   if (m.mode === "practice") return T("practice");
+  if (m.mode === "local") return T("modeLocal");
+  if (m.mode === "online") return T("modeHosted");
   if (m.contentName === "Friendly Round") return T("friendlyRound");
   return m.contentName || "";
 }
@@ -270,16 +287,69 @@ export function startChallenge(c: Challenge): void {
     par: { marks: 5, timeMs: 120000 }, ranked: false, assists: { timingAssist: platform.options.timingAssist },
   });
 }
-export const PRACTICE = { difficulty: ["casual", "skilled", "expert"], board: [3, 4, 5], series: [1, 3, 5], side: [1, 2] };
+export const PRACTICE = { difficulty: ["casual", "skilled", "expert"], board: [3, 4, 5, 6, 9, 11], series: [1, 3, 5], side: [1, 2] };
+export const mark = (player: number): string => player === 1 ? "X" : "O";
+export function practiceConfig(setup: typeof app.practice): State["config"] {
+  const boardSize = PRACTICE.board[setup.board]!;
+  return R.defaultConfig({ boardSize, winLength: Math.min(setup.line + 3, boardSize, R.MAX_WIN_LENGTH) });
+}
 export function startPractice(): void {
-  const p = app.practice;
-  const size = PRACTICE.board[p.board]!;
+  const local = app.screen === "practice" && app.localPlay;
+  const p = local ? app.localSetup : app.practice;
+  const config = practiceConfig(p);
   launch({
-    mode: "practice", contentId: null, contentName: "Practice", config: { boardSize: size, winLength: size === 3 ? 3 : 4 },
-    seed: Math.floor(Math.random() * 1e9) >>> 0, ai: PRACTICE.difficulty[p.difficulty]!, humanPlayer: PRACTICE.side[p.side]!,
-    series: PRACTICE.series[p.series]!, theme: platform.options.theme, par: { marks: size + 2, timeMs: 120000 }, ranked: false,
-    assists: { timingAssist: platform.options.timingAssist },
+    mode: local ? "local" : "practice", contentId: null, contentName: local ? "Pass and Play" : "Practice", config,
+    seed: Math.floor(Math.random() * 1e9) >>> 0, ai: local ? undefined : PRACTICE.difficulty[p.difficulty]!,
+    humanPlayer: local ? 1 : PRACTICE.side[p.side]!, series: PRACTICE.series[p.series]!, theme: platform.options.theme,
+    par: { marks: config.boardSize + 2, timeMs: 120000 }, ranked: false,
+    assists: { timingAssist: !local && platform.options.timingAssist },
   });
+}
+
+export function openOnlineMatch(id: string): void {
+  if (online.link.sessionId) return;
+  let started = false;
+  function onError(exited: boolean): void {
+    if (!exited && started) { toast(T("onlineFailed"), true); return; }
+    if (started) leaveMatch("hosted");
+    online.closeLink();
+    openMode("hosted");
+    online.lobby.notice = "onlineFailed";
+  }
+  try {
+    online.connect(id, (view, seat) => {
+      if (!started) {
+        online.closeLobby(online.lobby.searching);
+        session.startMatch({
+          mode: "online", contentId: null, contentName: "Online",
+          config: {}, seed: Math.floor(Math.random() * 1e9) >>> 0,
+          humanPlayer: seat, series: 1, theme: platform.options.theme, ranked: false,
+          par: { marks: 5, timeMs: 90000 }, assists: {},
+        });
+        session.clearTimers();
+        session.setPhase(PHASE.ACTIVE!, "online", "connected");
+        enterPlayfield();
+        started = true;
+      }
+      const old = session.state!;
+      if (old.status === "terminal") return;
+      const next: State = {
+        ...old, board: view.board, currentPlayer: view.turn, turnNumber: view.version + 1,
+        status: view.status, winner: view.winner, terminalReason: view.reason, winLine: view.line,
+        marksPlaced: { 1: view.board.filter((cell) => cell === 1).length, 2: view.board.filter((cell) => cell === 2).length },
+      };
+      session.state = next;
+      if (view.version === old.turnNumber && old.status === "active") {
+        const cell = next.board.findIndex((value, index) => value !== old.board[index]);
+        if (cell >= 0) {
+          audio.play("placeImpact", next.board[cell]);
+          session.emit("move", { cmd: { player: next.board[cell], cell } });
+        }
+      }
+      session.emit("state", next);
+      if (next.status === "terminal") session.finishRound();
+    }, onError);
+  } catch { onError(true); }
 }
 export function startLesson(lesson: Lesson): void {
   closeSheet();
@@ -307,8 +377,9 @@ function enterPlayfield(): void {
   ui.setFocus(null);
   const m = session.match!;
   const th = themeFor(m.theme || platform.options.theme);
-  render.setDisplayPlayer(m.humanPlayer || 1);
-  render.buildBoard(session.state!.config, session.state!.seed, th, platform.options.palette);
+  render.setDisplayPlayer(m.mode === "local" ? session.state!.currentPlayer : m.humanPlayer);
+  const intro = !["practice", "local", "online"].includes(m.mode);
+  render.buildBoard(session.state!.config, session.state!.seed, th, platform.options.palette, intro);
   render.syncState(session.state!, true);
   render.setSelection(null);
   render.setLessonHighlights(session.lesson ? session.lessonStepInfo().highlightCells : []);
@@ -327,6 +398,7 @@ function attractBoard(): void {
 }
 /** ui.js leaveMatch: back to the modes over the calm title slate. */
 export function leaveMatch(to: Screen = "modes"): void {
+  if (session.match?.mode === "online") online.closeLink();
   session.abandonMatch();
   app.playing = false;
   app.pendingConfirm = null;
@@ -336,6 +408,7 @@ export function leaveMatch(to: Screen = "modes"): void {
   show(to);
 }
 export function retry(result: MatchResult): void {
+  if (result.mode === "online") { leaveMatch("hosted"); openMode("hosted"); return; }
   // a daily replay is always unranked — match the button's promise
   const o = result.mode === "daily" && app.lastMatch ? { ...app.lastMatch, ranked: false } : app.lastMatch;
   if (o) launch(o);
@@ -352,11 +425,12 @@ export function resumeSnapshot(): void {
 // ------------------------------------------------------------------ cells (ui.js tapCell)
 export function humanTurn(): boolean {
   const s = session.state;
-  return !!s && s.status === "active" && s.currentPlayer === session.match?.humanPlayer;
+  return !!s && s.status === "active" && (session.match?.mode !== "online" || online.link.connected)
+    && (session.match?.mode === "local" || s.currentPlayer === session.match?.humanPlayer);
 }
 export function legalNow(): number[] {
   const s = session.state;
-  return s && humanTurn() ? R.legalCells(s, s.currentPlayer) : [];
+  return s && (session.phase === PHASE.ACTIVE || session.phase === PHASE.TUTORIAL) && humanTurn() ? R.legalCells(s, s.currentPlayer) : [];
 }
 export function tapCell(cell: number): void {
   const s = session;
@@ -366,7 +440,7 @@ export function tapCell(cell: number): void {
     return;
   }
   if (s.phase !== PHASE.ACTIVE || !s.state || s.state.status !== "active") return;
-  if (s.state.currentPlayer !== s.match!.humanPlayer) { toast(T("waitTurn"), true); return; }
+  if (!humanTurn()) { toast(T("waitTurn"), true); return; }
   if (platform.options.confirmMoves && app.pendingConfirm !== cell) {
     if (!R.legalCells(s.state, s.state.currentPlayer).includes(cell)) { explainIllegal(cell); return; }
     app.pendingConfirm = cell;
@@ -377,6 +451,11 @@ export function tapCell(cell: number): void {
     return;
   }
   app.pendingConfirm = null;
+  if (s.match?.mode === "online") {
+    if (s.state.board[cell]) explainIllegal(cell);
+    else if (!online.command("place", cell)) toast(T("onlineFailed"), true);
+    return;
+  }
   const res = s.placeCell(cell);
   if (!res.ok) explainIllegal(cell, res.reason);
 }
@@ -408,6 +487,7 @@ function moveSelection(dx: number, dy: number): void {
 
 // ------------------------------------------------------------------ actions
 export function pauseGame(): void {
+  if (session.match?.mode === "online") { openSheet({ kind: "pause", note: null }); return; }
   if (!session.pause("user")) return;
   openPause(null);
 }
@@ -415,7 +495,11 @@ export function openPause(note: string | null): void {
   openSheet({ kind: "pause", note });
   announce(T("gamePaused"));
 }
-export function resume(): void { closeSheet(); session.resume(); }
+export function resume(): void { closeSheet(); if (session.match?.mode !== "online") session.resume(); }
+export function resignOnline(): void {
+  if (!online.command("resign")) { toast(T("onlineFailed"), true); return; }
+  closeSheet();
+}
 export function pauseTo(screen: "settings" | "help"): void {
   closeSheet();
   app.returnToPause = true;
@@ -462,7 +546,7 @@ export function resetProgress(): void {
   const cur = platform.sessionStore.loadProgression();
   platform.sessionStore.saveProgression({
     ...cur, journey: {}, lessons: {}, challenges: {}, dailies: {}, achievements: {},
-    stats: { roundsPlayed: 0, roundsWon: 0, roundsDrawn: 0, byMode: {}, totalScore: 0 },
+    stats: { roundsPlayed: 0, roundsWon: 0, roundsDrawn: 0, byMode: {}, roundRecords: {}, totalScore: 0 },
   });
   toast(T("progressReset"));
 }
@@ -470,6 +554,7 @@ export function resetProgress(): void {
 // ------------------------------------------------------------------ session events (ui.js _wireSession)
 session.on("state", (state: State) => {
   if (!app.playing) return;
+  if (session.match?.mode === "local") render.setDisplayPlayer(state.currentPlayer);
   render.syncState(state);
   if (state.status === "active") {
     const filled = state.board.filter((v) => v !== 0).length / state.board.length;
@@ -478,7 +563,10 @@ session.on("state", (state: State) => {
 });
 session.on("move", ({ cmd }: { cmd: { player: number; cell: number } }) => {
   const n = session.state!.config.boardSize;
-  if (cmd.player !== session.match?.humanPlayer) announce(T("rivalPlaced", { r: Math.floor(cmd.cell / n) + 1, c: (cmd.cell % n) + 1 }));
+  if (session.match?.mode === "local") {
+    if (session.state!.status === "active") announce(T("markTurn", { mark: mark(session.state!.currentPlayer) }));
+  }
+  else if (cmd.player !== session.match?.humanPlayer) announce(T("rivalPlaced", { r: Math.floor(cmd.cell / n) + 1, c: (cmd.cell % n) + 1 }));
   render.setHover(null);
 });
 session.on("round-start", () => {
@@ -491,12 +579,13 @@ session.on("round-start", () => {
   }
   announce(T("roundBegins", { n: session.match!.roundIndex }));
 });
-session.on("round-end", (r: { draw: boolean; humanWon: boolean }) => {
-  announce(T(r.draw ? "roundDrawn" : r.humanWon ? "youTakeRound" : "rivalTakesRound"));
+session.on("round-end", (r: { draw: boolean; humanWon: boolean; winner: number }) => {
+  if (!r.draw && session.match?.mode === "local") announce(T("markWins", { mark: mark(r.winner) }));
+  else announce(T(r.draw ? "roundDrawn" : r.humanWon ? "youTakeRound" : "rivalTakesRound"));
   audio.intensity(0.4);
 });
 session.on("match-end", (result: MatchResult) => {
-  session.discardLocalSnapshot();
+  if (result.mode !== "online") session.discardLocalSnapshot();
   after(reducedMotion() ? 100 : 700, () => openResults(result));
 });
 session.on("clock", (c: { player: number; remainingMs: number }) => { app.lastClock = c; });
@@ -531,7 +620,8 @@ function openResults(result: MatchResult): void {
     void platform.postScore(result.breakdown.total).then((r) => { app.lb = r; });
   }
   openSheet({ kind: "results", result });
-  announce(T("resultsAnnounce", { headline: T(headline), total: result.breakdown.total }));
+  if (result.mode === "local") announce(result.outcome === "draw" ? T("honestDraw") : T("markWins", { mark: mark(won ? 1 : 2) }));
+  else announce(T("resultsAnnounce", { headline: T(headline), total: result.breakdown.total }));
   audio.intensity(0.1);
 }
 export function lbLine(): string | null {
@@ -575,24 +665,32 @@ onAction((e) => {
 });
 
 // ------------------------------------------------------------------ pointer and touch on the slate (render.js pointer events)
-interface Press { x: number; y: number; id: number; moved: boolean }
+interface Press { x: number; y: number; id: number; moved: boolean; cell: number | null }
 let press: Press | null = null;
-const taps: { x: number; y: number }[] = [];
+const taps: number[] = [];
 let lastTouch = -1e9;
 let hoverAt: { x: number; y: number } | null = null;
+function startPress(x: number, y: number, id: number): void {
+  press = ui.pointerCaptured() ? null : { x, y, id, moved: false, cell: inPlay() ? render.pickCell(x, y) : null };
+}
+function acceptPress(): void {
+  // Use the cell seen when the player pressed, even if the camera is easing.
+  if (press && !press.moved && press.cell != null) taps.push(press.cell);
+  endPress();
+}
 onTouch((e) => {
   lastTouch = clockMs;
   if (e.control || !e.primary) return;
-  if (e.phase === "start") { press = ui.pointerCaptured() ? null : { x: e.x, y: e.y, id: e.id, moved: false }; hoverAt = null; return; }
+  if (e.phase === "start") { startPress(e.x, e.y, e.id); hoverAt = null; return; }
   if (!press || press.id !== e.id) return;
   if (e.phase === "move") dragTo(e.x, e.y);
-  else if (e.phase === "end") { if (!press.moved) taps.push({ x: e.x, y: e.y }); endPress(); }
+  else if (e.phase === "end") acceptPress();
   else endPress();
 });
 onPointerButton((e) => {
   if (e.button !== 0 || clockMs - lastTouch < 600) return;
-  if (e.pressed) { press = ui.pointerCaptured() ? null : { x: e.x, y: e.y, id: -1, moved: false }; return; }
-  if (press && press.id === -1) { if (!press.moved) taps.push({ x: e.x, y: e.y }); endPress(); }
+  if (e.pressed) { startPress(e.x, e.y, -1); return; }
+  if (press?.id === -1) acceptPress();
 });
 onPointerMove((x, y) => {
   if (clockMs - lastTouch < 600) return;
@@ -611,9 +709,9 @@ function endPress(): void { press = null; render.setParallax(0, 0); }
 function pointerInput(wasPlaying: boolean): void {
   const list = taps.splice(0);
   if (!wasPlaying || !inPlay()) { if (!inPlay()) render.setHover(null); return; }
-  for (const t of list) {
-    const cell = render.pickCell(t.x, t.y);
-    if (cell != null) { ui.setFocus(null); tapCell(cell); }
+  for (const cell of list) {
+    ui.setFocus(null);
+    tapCell(cell);
   }
   // the ghost preview under a mouse pointer (render.js onCellHover)
   const s = session;
@@ -657,7 +755,12 @@ function applyOptions(): void {
   if (render.hasBoard()) render.setTheme(th, o.palette);
   if (!app.playing) audio.ambience(th.ambience);
 }
-onStart(() => {
+let loadingProgress: number | null = 0;
+onStart(async () => {
+  setReady(false, { label: "Three Marks" });
+  await files.fetch(["assets/ui-style.json", ...audio.sfxPaths], ({ loadedBytes, totalBytes }) => {
+    loadingProgress = totalBytes > 0 ? loadedBytes / totalBytes : 1;
+  });
   showCursor();
   setFixedRate(60);
   epoch = platform.nowMs();
@@ -674,11 +777,31 @@ onStart(() => {
   const problems = C.validateContent();
   if (problems.length) console.error(`Content validation failed: ${problems.join("; ")}`);
   show("title");
+  loadingProgress = null;
+  setReady(true);
+  const sessionId = launchContext()?.sessionId;
+  if (sessionId) {
+    void sessions.get(sessionId).then((match) => {
+      if (app.screen !== "title" || match?.status !== "active" || match.players.length !== 2) return;
+      openMode("hosted");
+      openOnlineMatch(sessionId);
+    }, () => {});
+  }
 });
 onPreferencesChange((p) => render.setReducedMotion(p.reducedMotion));
 platform.onOptionsChange(applyOptions);
 platform.onProgressMerged(() => toast(T("progressMerged")));
-onSessionEnded(() => toast(S("signedOut")));
+onPlayerChange((p) => {
+  if (p && app.screen === "hosted" && !online.link.sessionId) openMode("hosted");
+});
+onSessionEnded(() => {
+  if (session.match?.mode === "online") leaveMatch("modes");
+  if (app.screen === "hosted") {
+    online.closeLink();
+    online.closeLobby();
+  }
+  toast(S("signedOut"));
+});
 onSuspend(() => {
   hidden = true;
   // backgrounding pauses the match; the player resumes deliberately
@@ -691,11 +814,20 @@ onResume(() => { hidden = false; });
 let frameDt = 0;
 onUpdate((dt) => {
   frameDt = dt;
+  if (loadingProgress !== null) return;
   applyLook();
   applyTokens(ui.preferences().highContrast);
   audio.update();
 });
 onRender(__l10nRender(() => {
+  if (loadingProgress !== null) {
+    const progress = loadingProgress;
+    ui.place("loading", "center", () => ui.column("loading-content", () => {
+      ui.heading("Three Marks");
+      ui.progress(progress, 200);
+    }, { spacing: 8, align: "center" }));
+    return;
+  }
   const wasPlaying = inPlay();
   drawScreens();
   // queued after this frame's presses (later), so they act on this frame's scene

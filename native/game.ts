@@ -34,7 +34,8 @@ export interface Lesson { id: string; index: number; name: string; intro: string
 export interface Challenge { id: string; name: string; blurb: string; config: Config; ai: string; series: number; goalText: string; seed: number; theme: string }
 export interface Daily { id: string; date: string; name: string; rulesetName: string; seed: number; config: Config; ai: string; series: number; theme: string }
 export interface Component { key: string; label: string; value: number }
-export interface RoundResult { round: number; winner: number; reason: string; humanWon: boolean; draw: boolean; breakdown: { components: Component[]; total: number } }
+export interface RoundRecord { wins: number; losses: number; draws: number; streak: number; lastPlayedAt: number }
+export interface RoundResult { round: number; winner: number; reason: string; humanWon: boolean; draw: boolean; breakdown: { components: Component[]; total: number }; record?: RoundRecord }
 export interface MatchResult {
   matchId: string; mode: string; contentId: string | null; contentName: string; outcome: "win" | "loss" | "draw";
   rounds: RoundResult[]; seriesScore: Record<number, number>; breakdown: { components: Component[]; total: number };
@@ -59,7 +60,7 @@ export interface Progression {
   version: number; journey: Record<string, { stars: number; bestScore: number; completedAt: number }>; lessons: Record<string, { completedAt: number }>;
   challenges: Record<string, { bestScore: number; completedAt: number }>; dailies: Record<string, { score: number; won: boolean; completedAt: number; excludedFromRanking: boolean }>;
   achievements: Record<string, { unlockedAt: number }>;
-  stats: { roundsPlayed: number; roundsWon: number; roundsDrawn: number; byMode: Record<string, { played: number; won: number }>; totalScore: number };
+  stats: { roundsPlayed: number; roundsWon: number; roundsDrawn: number; byMode: Record<string, { played: number; won: number }>; roundRecords: Record<string, RoundRecord>; totalScore: number };
   updatedAt: number; generation: number; checksum?: string;
 }
 export interface StoreLike {
@@ -72,6 +73,7 @@ export interface Session {
   ai: AI | null; thinking: boolean; turnStartedAt: number; pausedAt: number;
   on(ev: string, fn: (payload: never) => void): () => void; emit(ev: string, payload?: unknown): void;
   startMatch(o: MatchOptions): void; placeCell(cell: number): { ok: boolean; reason?: string }; canUndo(): boolean;
+  finishRound(): void;
   undo(): { ok: boolean }; isPausable(): boolean; pause(reason?: string): boolean; resume(): void; saveLocalSnapshot(): void;
   loadLocalSnapshot(): boolean; hasLocalSnapshot(): boolean; discardLocalSnapshot(): void; abandonMatch(): void; setPhase(p: string, o: string, r: string): void;
   startLesson(l: Lesson): void; lessonStepInfo(): LessonInfo; lessonPlace(cell: number): { ok: boolean; reason?: string }; clearTimers(): void;
@@ -85,6 +87,7 @@ export const PHASE = (session as unknown as { PHASE: Record<string, string> }).P
 
 interface RulesApi {
   legalCells(s: State, p: number): number[]; defaultConfig(c?: Partial<Config>): Config;
+  MAX_WIN_LENGTH: number;
 }
 export const R = rules as unknown as RulesApi;
 interface AiApi {
@@ -100,5 +103,6 @@ interface StorageApi {
   ACHIEVEMENTS: { key: string; name: string; desc: string }[];
   defaultProgression(): Progression; migrateProgression(d: unknown): Progression; mergeProgression(a: unknown, b: unknown): Progression;
   sameProgress(a: unknown, b: unknown): boolean;
+  roundRecordKey(mode: string, c: Config, difficulty: string, side: number): string;
 }
 export const St = storage as unknown as StorageApi;

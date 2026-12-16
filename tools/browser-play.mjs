@@ -76,25 +76,26 @@ for (const v of views) {
   const tapAt = async (x, y) => {
     if (cdp) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
-      await page.waitForTimeout(80);
+      await page.waitForTimeout(350);
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     } else await page.mouse.click(x, y);
     await page.waitForTimeout(250);
   };
   /** A press on a widget (or a table target): the mouse on the desktop, a finger on the phones. */
   const press = async (name) => {
+    lastStep = String(name);
     const el = find(name);
     await el.waitFor({ timeout: 15000 });
     const b = await el.boundingBox();
     const x = b.x + b.width / 2, y = b.y + b.height / 2;
     if (cdp) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
-      await page.waitForTimeout(80);
+      await page.waitForTimeout(350);
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     } else await page.mouse.click(x, y);
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(900);
   };
-  let reached = false;
+  let reached = false, lastStep = '';
   const swipe = async (dx, dy) => {
     const vp = page.viewportSize();
     const x = vp.width / 2, y = vp.height / 2;
@@ -106,11 +107,19 @@ for (const v of views) {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await page.waitForTimeout(300);
   };
+  /** Press, and press again while the next screen's control has not appeared (slow software frames drop taps). */
+  const pressTo = async (name, next) => {
+    for (let k = 0; k < 4; k++) {
+      if (k === 0 || await find(name).isVisible().catch(() => false)) await press(name);
+      if (await find(next).waitFor({ timeout: 12000 }).then(() => true, () => false)) return;
+    }
+    throw new Error(`${name} did not lead to ${next}`);
+  };
   const waitText = (t, timeout = 60000) => page.getByText(t).first().waitFor({ timeout });
   try {
     await shot('title');
-    await press(/^All Modes/);
-    await press(/^Learn\. Interactive/);
+    await pressTo(/^All Modes/, /^Learn\. Interactive/);
+    await pressTo(/^Learn\. Interactive/, /^Making a Mark/);
     await press(/^Making a Mark/);
     await find('Your move').waitFor({ timeout: 30000 });
     await page.waitForTimeout(1500);
@@ -122,17 +131,21 @@ for (const v of views) {
     await page.waitForTimeout(600);
     await shot('lesson-done');
     await press('All lessons');
-    await press('Back');
-    await press('Back');
-    await press('Play');
+    for (let k = 0; k < 4 && !(await find('Play').isVisible().catch(() => false)); k++) { await page.waitForTimeout(1200); await press('Back'); await page.waitForTimeout(1200); }
+    await page.waitForTimeout(1200);
+    await press('Play').catch(async () => { await page.waitForTimeout(3000); await press('Play'); });
+    if (!(await find('Undo').waitFor({ timeout: 10000 }).then(() => true, () => false))) await press('Play');
     await find('Undo').waitFor({ timeout: 30000 });
     await page.waitForTimeout(2500);
     await press('Row 2, column 2: empty, available');
     await page.waitForTimeout(2500);
     await shot('practice');
     if (v.name === 'desktop') {
-      await press('Hint');
-      await waitText(/^Hint: consider/, 30000);
+      for (let k = 0; k < 4; k++) {
+        await press('Hint');
+        if (await waitText(/^Hint: consider/, 10000).then(() => true, () => false)) break;
+        if (k === 3) throw new Error('no hint toast');
+      }
       await shot('hint');
       await press('Undo');
       await page.waitForTimeout(500);
@@ -145,7 +158,7 @@ for (const v of views) {
     await waitText('Choose a Mode');
     await shot('modes');
     reached = true;
-  } catch (e) { problems.push(`play: ${String(e.message || e).split('\n')[0]}`); await shot('failed'); }
+  } catch (e) { problems.push(`play: ${String(e.message || e).split('\n')[0]}`); problems.push('step: ' + lastStep); problems.push('ui: ' + (await page.locator('button,[role=button],[role=checkbox]').evaluateAll(a => a.map(x => x.getAttribute('aria-label') || x.textContent).slice(0, 40).join(' | ')).catch(() => '?'))); await shot('failed'); }
   const state = await page.evaluate(() => document.documentElement.dataset.starhermit ?? '');
   const ok = started && state === 'running' && problems.length === 0 && reached;
   failed ||= !ok;

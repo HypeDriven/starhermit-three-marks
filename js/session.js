@@ -7,7 +7,7 @@ import {
   createReplayEnvelope, serialize, deserialize, defaultConfig,
 } from './rules.js';
 import { PracticeAI, difficultyById } from './ai.js';
-import { unlockAchievement, dailyStreak } from './storage.js';
+import { unlockAchievement, dailyStreak, roundRecordKey } from './storage.js';
 import { LESSONS, JOURNEY_STAGES, CONTENT_VERSION } from './content.js';
 
 let idCounter = 0;
@@ -145,7 +145,8 @@ export class GameSession extends Emitter {
     this.setPhase(PHASE.COUNTDOWN, 'session', `round-${m.roundIndex}`);
     this.emit('round-start', this.snapshotInfo());
     this.emit('state', this.state);
-    const delay = this.audio?.settings?.accessibility?.reducedMotion ? 150 : 900;
+    const casualStart = ['practice', 'local'].includes(m.mode) && !config.timeLimitMs;
+    const delay = casualStart ? 0 : this.audio?.settings?.accessibility?.reducedMotion ? 150 : 900;
     this.resolveTimer = this.timers.setTimeout(() => this.beginTurn(), delay);
   }
 
@@ -187,14 +188,15 @@ export class GameSession extends Emitter {
   }
 
   // Human (or AI) entry point: build a validated command and apply it.
-  placeCell(cell, player = this.match?.humanPlayer) {
+  placeCell(cell, player = this.match?.mode === 'local' ? this.state?.currentPlayer : this.match?.humanPlayer) {
     if (this.phase !== PHASE.ACTIVE) return { ok: false, reason: 'not-active' };
     return this.commit({ player, type: 'place', cell });
   }
 
   resign() {
     if (!this.state || this.state.status !== 'active') return { ok: false, reason: 'not-active' };
-    return this.commit({ player: this.match?.humanPlayer || this.state.currentPlayer, type: 'resign' });
+    const player = this.match?.mode === 'local' ? this.state.currentPlayer : this.match?.humanPlayer;
+    return this.commit({ player: player || this.state.currentPlayer, type: 'resign' });
   }
 
   commit({ player, type, cell }) {
@@ -283,9 +285,10 @@ export class GameSession extends Emitter {
       humanTimeMs: s.playerTimeMs[m.humanPlayer],
     };
     m.rounds.push(roundResult);
+    roundResult.record = this.recordRound(roundResult);
     this.emit('round-end', roundResult);
     if (this.audio) {
-      if (roundResult.humanWon) this.audio.win();
+      if (roundResult.humanWon || (m.mode === 'local' && !roundResult.draw)) this.audio.win();
       else if (roundResult.draw) this.audio.draw();
       else this.audio.lose();
     }
@@ -298,6 +301,7 @@ export class GameSession extends Emitter {
     const decided =
       m.seriesScore[1] >= m.seriesNeeded ||
       m.seriesScore[2] >= m.seriesNeeded ||
+      (m.mode === 'local' && m.roundIndex >= m.seriesLength) ||
       (m.seriesLength === 1);
     if (!decided) {
       this.startRound();
@@ -332,7 +336,7 @@ export class GameSession extends Emitter {
     if (m.mode === 'journey' && outcome === 'win') {
       result.stars = this.computeStars();
     }
-    result.achievementsUnlocked = this.recordProgress(result);
+    if (m.mode !== 'local') result.achievementsUnlocked = this.recordProgress(result);
     this.setPhase(PHASE.RESULTS, 'session', 'match-complete');
     this.emit('match-end', result);
     this.setPhase(PHASE.PROGRESSION, 'session', 'results-recorded');
@@ -366,6 +370,21 @@ export class GameSession extends Emitter {
   assistsUsed() {
     const a = this.match?.assists || {};
     return !!(a.timingAssistApplied || a.undoUsed || a.hintUsed);
+  }
+
+  recordRound(round) {
+    const prog = this.store.loadProgression();
+    const { config, aiDifficulty, humanPlayer } = this.match;
+    const key = roundRecordKey(this.match.mode, config, aiDifficulty?.id, humanPlayer);
+    const record = (prog.stats.roundRecords[key] ||= {
+      wins: 0, losses: 0, draws: 0, streak: 0, lastPlayedAt: 0,
+    });
+    const change = round.draw ? 0 : round.humanWon ? 1 : -1;
+    record[round.draw ? 'draws' : round.humanWon ? 'wins' : 'losses']++;
+    record.streak = change === 0 ? 0 : change + (Math.sign(record.streak) === change ? record.streak : 0);
+    record.lastPlayedAt = this.platform.serverNow();
+    this.emit('progress-saved', this.store.saveProgression(prog));
+    return record;
   }
 
   // Persist progression and compute achievement unlocks.
@@ -517,10 +536,10 @@ export class GameSession extends Emitter {
   }
 
   saveLocalSnapshot() {
-    if (!this.match || !this.state) return;
+    if (!this.match || this.state?.status !== 'active') return;
     // Lessons are short and restartable, and their lesson context is not part
     // of the snapshot — restoring one would leave the UI without it.
-    if (this.match.mode === 'learn') return;
+    if (['learn', 'online'].includes(this.match.mode)) return;
     this.store.saveSnapshot('active-match', {
       savedAt: this.platform.serverNow(),
       match: { ...this.match, rounds: this.match.rounds.map((r) => ({ ...r, replay: undefined })) },
@@ -569,7 +588,7 @@ export class GameSession extends Emitter {
 
   abandonMatch() {
     this.clearTimers();
-    this.discardLocalSnapshot();
+    if (this.match?.mode !== 'online') this.discardLocalSnapshot();
     this.match = null;
     this.state = null;
     this.stateStack = [];
