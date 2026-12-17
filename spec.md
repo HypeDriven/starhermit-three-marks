@@ -70,4 +70,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-The package pins StarHermit 1.62.0 (host API minor 62). Slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+The package pins StarHermit 1.71.0 (host API minor 70). Slow devices get the engine's resolution and quality budget at the lowest graphics levels.

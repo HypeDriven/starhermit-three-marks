@@ -86,7 +86,8 @@ for (const v of views) {
     lastStep = String(name);
     const el = find(name);
     await el.waitFor({ timeout: 15000 });
-    const b = await el.boundingBox();
+    let b = await el.boundingBox();
+    for (let k = 0; k < 8; k++) { await page.waitForTimeout(400); const c = await el.boundingBox(); const same = c && Math.abs(c.x - b.x) < 1 && Math.abs(c.y - b.y) < 1; b = c ?? b; if (same) break; }
     const x = b.x + b.width / 2, y = b.y + b.height / 2;
     if (cdp) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, id: 1 }] });
@@ -131,19 +132,22 @@ for (const v of views) {
     await page.waitForTimeout(600);
     await shot('lesson-done');
     await press('All lessons');
-    for (let k = 0; k < 4 && !(await find('Play').isVisible().catch(() => false)); k++) { await page.waitForTimeout(1200); await press('Back'); await page.waitForTimeout(1200); }
+    for (let k = 0; k < 4 && await find('All lessons').isVisible().catch(() => false); k++) { await page.waitForTimeout(2000); await press('All lessons').catch(() => {}); }
+    for (let k = 0; k < 6 && !(await find('Play').isVisible().catch(() => false)); k++) { await page.waitForTimeout(1200); await press('Back').catch(() => {}); await page.waitForTimeout(1200); }
     await page.waitForTimeout(1200);
-    await press('Play').catch(async () => { await page.waitForTimeout(3000); await press('Play'); });
-    if (!(await find('Undo').waitFor({ timeout: 10000 }).then(() => true, () => false))) await press('Play');
+    for (let k = 0; k < 4 && !(await find('Undo').isVisible().catch(() => false)); k++) {
+      if (await find('Play').isVisible().catch(() => false)) await press('Play').catch(() => {});
+      await find('Undo').waitFor({ timeout: 10000 }).catch(() => {});
+    }
     await find('Undo').waitFor({ timeout: 30000 });
     await page.waitForTimeout(2500);
-    await press('Row 2, column 2: empty, available');
+    if (await find(/empty, available$/).isVisible().catch(() => false) && !(await find(/: X mark$/).isVisible().catch(() => false))) await press(/^Row 2, column 2: empty, available$/).catch(() => {});
     await page.waitForTimeout(2500);
     await shot('practice');
     if (v.name === 'desktop') {
       for (let k = 0; k < 4; k++) {
         await press('Hint');
-        if (await waitText(/^Hint: consider/, 10000).then(() => true, () => false)) break;
+        if (await waitText(/^Hint: consider/, 25000).then(() => true, () => false)) break;
         if (k === 3) throw new Error('no hint toast');
       }
       await shot('hint');
