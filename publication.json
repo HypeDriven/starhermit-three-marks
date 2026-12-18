@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T09:42:28.659537+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-17T19:10:43.053583+00:00",
+    "coverArtUpdatedAt": "2026-12-18T20:57:20.012911+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-17T19:10:43.038715+00:00",
+      "deployedAt": "2026-12-18T20:57:19.990601+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.71.0",
+      "engineVersion": "1.72.0",
       "deployWarning": null
     },
     "description": "Take turns marking a three-by-three grid and complete a row, column, or diagonal to win.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-17T19:10:43.477Z",
-  "sourceCommit": "ff48a749f62da37501c1c60f2e58a0b695bd9d68",
-  "bytesReceived": 2135866,
-  "archiveSha256": "859f2b2e26bb6db89897e12b2f9bd7c33d2ed3680705276a0bfb0c2d1d0c2cf0",
+  "publishedAt": "2026-12-18T20:57:20.138Z",
+  "sourceCommit": "5b62531fe0ada2b9325f41a856b4d8e1268850dd",
+  "bytesReceived": 2135839,
+  "archiveSha256": "41452b9777a3a77834ad5ba4afdf76ec9c3edcb6540e96e52b6f6050b62c4f74",
   "indexSha256": "5812a0c37e0b0fd3264bdb216d2aa1a4798b0319a9e819fa4f9f15d7e0eceffa",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2135866,
+    "bytesReceived": 2135839,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.71.0",
+    "engineVersion": "1.72.0",
     "deployWarning": null
   },
   "liveVerification": {
