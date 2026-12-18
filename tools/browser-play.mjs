@@ -111,7 +111,8 @@ for (const v of views) {
   /** Press, and press again while the next screen's control has not appeared (slow software frames drop taps). */
   const pressTo = async (name, next) => {
     for (let k = 0; k < 4; k++) {
-      if (k === 0 || await find(name).isVisible().catch(() => false)) await press(name);
+      if (await find(next).isVisible().catch(() => false)) return;
+      if (k === 0 || await find(name).isVisible().catch(() => false)) await press(name).catch((e) => { if (k === 3) throw e; });
       if (await find(next).waitFor({ timeout: 12000 }).then(() => true, () => false)) return;
     }
     throw new Error(`${name} did not lead to ${next}`);
@@ -146,7 +147,10 @@ for (const v of views) {
     await shot('practice');
     if (v.name === 'desktop') {
       for (let k = 0; k < 4; k++) {
+        await find('Your move').waitFor({ timeout: 30000 }).catch(() => {});
+        if (await find('Play anyway').isVisible().catch(() => false)) await press('Play anyway').catch(() => {});
         await press('Hint');
+        if (await find('Play anyway').waitFor({ timeout: 4000 }).then(() => true, () => false)) await press('Play anyway').catch(() => {});
         if (await waitText(/^Hint: consider/, 25000).then(() => true, () => false)) break;
         if (k === 3) throw new Error('no hint toast');
       }
